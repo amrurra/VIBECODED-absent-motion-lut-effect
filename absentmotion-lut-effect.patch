@@ -1,0 +1,396 @@
+diff --git a/shared/assets/effects/index.json b/shared/assets/effects/index.json
+index 754ebbf..9a4fd95 100644
+--- a/shared/assets/effects/index.json
++++ b/shared/assets/effects/index.json
+@@ -5,6 +5,7 @@
+  "hsl",
+  "brightnesscontrast",
+  "coloradjust",
++ "lut",
+  "solid",
+  "backdrop",
+  "gradientoverlay",
+diff --git a/shared/assets/effects/lut.json b/shared/assets/effects/lut.json
+new file mode 100644
+index 0000000..166cbe7
+--- /dev/null
++++ b/shared/assets/effects/lut.json
+@@ -0,0 +1,43 @@
++{
++ "id": "lut",
++ "name": "LUT",
++ "category": "color",
++ "description": "Applies a .cube file, an 8x8 LUT picture (512x512, 64x64 tiles), or both. The cube applies first.",
++ "params": [
++  {
++   "id": "cube",
++   "label": ".cube File",
++   "type": "text",
++   "lut": "cube",
++   "default": ""
++  },
++  {
++   "id": "cubeAmount",
++   "label": "Cube Strength",
++   "type": "float",
++   "default": 1,
++   "min": 0,
++   "max": 1,
++   "step": 0.01,
++   "percent": true
++  },
++  {
++   "id": "picture",
++   "label": "LUT Image",
++   "type": "text",
++   "lut": "image",
++   "default": ""
++  },
++  {
++   "id": "pictureAmount",
++   "label": "Image Strength",
++   "type": "float",
++   "default": 1,
++   "min": 0,
++   "max": 1,
++   "step": 0.01,
++   "percent": true
++  }
++ ],
++ "sksl": "uniform shader image;\nuniform shader cubeLut;\nuniform shader pictureLut;\nuniform float hasCube;\nuniform float hasPicture;\nuniform float cubeAmount;\nuniform float pictureAmount;\nfloat2 spot(float tile, float2 rg) {\n    return float2(mod(tile, 8.0), floor(tile / 8.0)) * 64.0 + rg + 0.5;\n}\nhalf4 main(float2 coord) {\n    half4 src = image.eval(coord);\n    if (src.a <= 0.0) return src;\n    float3 c = clamp(float3(src.rgb) / float(src.a), 0.0, 1.0);\n    if (hasCube > 0.5) {\n        float3 p = c * 63.0;\n        float z = floor(p.b);\n        float3 graded = mix(float3(cubeLut.eval(spot(z, p.rg)).rgb), float3(cubeLut.eval(spot(min(z + 1.0, 63.0), p.rg)).rgb), p.b - z);\n        c = mix(c, graded, clamp(cubeAmount, 0.0, 1.0));\n    }\n    if (hasPicture > 0.5) {\n        float3 p = c * 63.0;\n        float z = floor(p.b);\n        float3 graded = mix(float3(pictureLut.eval(spot(z, p.rg)).rgb), float3(pictureLut.eval(spot(min(z + 1.0, 63.0), p.rg)).rgb), p.b - z);\n        c = mix(c, graded, clamp(pictureAmount, 0.0, 1.0));\n    }\n    return half4(half3(c) * src.a, src.a);\n}"
++}
+\ No newline at end of file
+diff --git a/shared/cpp/effects.cpp b/shared/cpp/effects.cpp
+index 2dd47f9..85c384c 100644
+--- a/shared/cpp/effects.cpp
++++ b/shared/cpp/effects.cpp
+@@ -100,8 +100,8 @@ bool OpaqueFullCover(const Layer& layer, float t, const SkMatrix& placed, const
+ }
+ 
+ bool PreservesAlphaId(const std::string& id) {
+-    static const std::array<std::string_view, 20> kSafe = {
+-        "absent.exposure", "absent.colorize", "absent.highlightshadow", "absent.brightnesscontrast",
++    static const std::array<std::string_view, 21> kSafe = {
++        "absent.lut", "absent.exposure", "absent.colorize", "absent.highlightshadow", "absent.brightnesscontrast",
+         "absent.huesaturation", "absent.saturationvibrance", "absent.temperature", "absent.coloradjust",
+         "absent.colorbalance", "absent.colorwheels", "absent.channelmixer", "absent.splittone",
+         "absent.duotone", "absent.fourcolor", "absent.levels", "absent.sharpen",
+@@ -180,7 +180,7 @@ half4 main(float2 xy) {
+ float Value(const LayerEffect& e, const std::map<std::string, Anim>* defaults, const std::string& name, int i, float t, float fallback);
+ 
+ bool TightEffectReachAt(const LayerEffect& e, const std::map<std::string, Anim>* defaults, float t, const SkRect& area, const Scene& scene, float* reachOut, bool sampling) {
+-    if (e.id == "absent.exposure" || e.id == "absent.colorize" || e.id == "absent.highlightshadow" || e.id == "absent.brightnesscontrast" ||
++    if (e.id == "absent.lut" || e.id == "absent.exposure" || e.id == "absent.colorize" || e.id == "absent.highlightshadow" || e.id == "absent.brightnesscontrast" ||
+         e.id == "absent.huesaturation" || e.id == "absent.saturationvibrance" || e.id == "absent.temperature" || e.id == "absent.coloradjust" ||
+         e.id == "absent.colorbalance" || e.id == "absent.colorwheels" || e.id == "absent.channelmixer" || e.id == "absent.splittone" ||
+         e.id == "absent.duotone" || e.id == "absent.fourcolor" || e.id == "absent.threshold" || e.id == "absent.flicker" || e.id == "absent.wipe") {
+@@ -272,7 +272,7 @@ const std::unordered_map<std::string_view, std::vector<std::string_view>>& ZoomS
+         {"absent.bend", {}}, {"absent.blink", {}}, {"absent.blur", {"strength"}}, {"absent.boxblur", {"scale"}}, {"absent.brightnesscontrast", {}},
+         {"absent.bulge", {}}, {"absent.bumpmap2", {}}, {"absent.channelmixer", {}}, {"absent.channelremap", {}}, {"absent.channelremaphsv", {}},
+         {"absent.chromakey", {}}, {"absent.chromaticzoomblur", {}}, {"absent.circularripple", {}}, {"absent.clouds", {}}, {"absent.collider2d", {}},
+-        {"absent.coloradjust", {}}, {"absent.colorbalance", {}}, {"absent.colorize", {}}, {"absent.colorwheels", {}},
++        {"absent.coloradjust", {}}, {"absent.lut", {}}, {"absent.colorbalance", {}}, {"absent.colorize", {}}, {"absent.colorwheels", {}},
+         {"absent.contourgradient", {"blur", "offset"}}, {"absent.countupdown", {}}, {"absent.crop", {}}, {"absent.cube", {}}, {"absent.curl", {}},
+         {"absent.cylinder", {}}, {"absent.difference", {}}, {"absent.directionalblur", {"blurLength"}}, {"absent.displacementmap", {}},
+         {"absent.dots", {}}, {"absent.drawingprogress", {}}, {"absent.dropshadow", {"blur", "x", "y"}}, {"absent.duotone", {}},
+@@ -1663,6 +1663,30 @@ std::shared_ptr<const GlyphAtlas> AtlasFor(const std::string& characters, float
+     return atlas;
+ }
+ 
++sk_sp<SkImage> LutImage(const LayerEffect& e, const std::map<std::string, std::string>& texts, const char* name) {
++    const Property* p = e.prop(name);
++    const auto fallback = texts.find(name);
++    const std::string text = p ? p->text : fallback == texts.end() ? std::string() : fallback->second;
++    if (text.empty()) return nullptr;
++    static std::mutex lock;
++    static std::map<std::string, sk_sp<SkImage>> made;
++    const std::lock_guard<std::mutex> held(lock);
++    if (const auto found = made.find(text); found != made.end()) return found->second;
++    sk_sp<SkImage> image;
++    size_t size = 0;
++    if (SkBase64::Decode(text.data(), text.size(), nullptr, &size) == SkBase64::kNoError) {
++        sk_sp<SkData> data = SkData::MakeUninitialized(size);
++        if (SkBase64::Decode(text.data(), text.size(), data->writable_data(), &size) == SkBase64::kNoError) {
++            image = SkImages::DeferredFromEncodedData(SkData::MakeSubset(data.get(), 0, size));
++            if (image && image->width() == 512 && image->height() == 512) image = image->makeRasterImage();
++            else image = nullptr;
++        }
++    }
++    if (made.size() >= 4) made.clear();
++    made[text] = image;
++    return image;
++}
++
+ std::string Characters(const LayerEffect& e, const std::map<std::string, Anim>* defaults, const std::map<std::string, std::string>& texts, float t) {
+     static const char* const sets[] = {
+         " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",
+@@ -2016,11 +2040,12 @@ std::string EffectRuntime::load(const std::string& xml) {
+         const bool oriented = shader->findUniform("orient") != nullptr || anyPass("orient", nullptr);
+         if (added || oriented) NoteOrientedEffect(id, oriented);
+         d.palette = shader->findChild("palette") != nullptr;
++        d.lut = shader->findChild("cubeLut") != nullptr;
+         d.matrix = shader->findChild("thresholds") != nullptr;
+         d.glyphs = shader->findChild("glyphs") != nullptr;
+         d.shader = std::move(shader);
+         if (d.pointwise && d.passes.empty() && d.repeat.empty() && d.images.empty() && d.when.empty() &&
+-            !d.backdrop && !d.below && !d.extent && !d.blurred && !d.palette && !d.matrix && !d.glyphs) {
++            !d.backdrop && !d.below && !d.extent && !d.blurred && !d.palette && !d.lut && !d.matrix && !d.glyphs) {
+             const std::string cfSksl = ColorFilterSksl(sksl);
+             if (!cfSksl.empty()) {
+                 auto cf = SkRuntimeEffect::MakeForColorFilter(SkString(cfSksl.c_str()));
+@@ -2439,6 +2464,20 @@ sk_sp<SkImageFilter> EffectRuntime::chain(const Scene& scene, const Layer& layer
+                 static const sk_sp<SkImage> blank = Rgba(1, 1, &black, kOpaque_SkAlphaType);
+                 if (sk_sp<SkImage> lut = OnGpu(colors->colors.size() > 16 ? colors->image() : blank)) b.child("palette") = lut->makeShader(SkSamplingOptions());
+             }
++            bool hasCube = false, hasPicture = false;
++            if (d->lut) {
++                static const uint32_t black = 0xff000000u;
++                static const sk_sp<SkImage> blank = Rgba(1, 1, &black, kOpaque_SkAlphaType);
++                const auto bind = [&](const char* setting, const char* child) {
++                    const sk_sp<SkImage> found = LutImage(e, d->texts, setting);
++                    sk_sp<SkImage> image = OnGpu(found ? found : blank);
++                    if (!image) image = found ? found : blank;
++                    b.child(child) = image->makeShader(SkSamplingOptions(SkFilterMode::kLinear));
++                    return found != nullptr;
++                };
++                hasCube = bind("cube", "cubeLut");
++                hasPicture = bind("picture", "pictureLut");
++            }
+             if (sk_sp<SkImage> tile = d->matrix ? OnGpu(MatrixFor(method(e, d, t))) : nullptr) {
+                 b.child("thresholds") = tile->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat, SkSamplingOptions());
+             }
+@@ -2506,6 +2545,8 @@ sk_sp<SkImageFilter> EffectRuntime::chain(const Scene& scene, const Layer& layer
+                             v[4 * i] = (c >> 16 & 255) / 255.0f, v[4 * i + 1] = (c >> 8 & 255) / 255.0f, v[4 * i + 2] = (c & 255) / 255.0f, v[4 * i + 3] = 1;
+                         }
+                     }
++                    else if (automatic && sv == "hasCube") put({hasCube ? 1.0f : 0.0f});
++                    else if (automatic && sv == "hasPicture") put({hasPicture ? 1.0f : 0.0f});
+                     else if (automatic && sv == "glyphCount") put({letters ? (float)letters->count : 1.0f});
+                     else if (automatic && sv == "glyphColumns") put({letters ? (float)letters->columns : 1.0f});
+                     else if (automatic && sv == "glyphCell") put({letters ? letters->width : 1.0f, letters ? letters->height : 1.0f});
+diff --git a/shared/cpp/effects.h b/shared/cpp/effects.h
+index cab3e62..6830c79 100644
+--- a/shared/cpp/effects.h
++++ b/shared/cpp/effects.h
+@@ -71,6 +71,7 @@ private:
+         bool pointwise = false;
+         bool timed = false;
+         bool palette = false;
++        bool lut = false;
+         bool matrix = false;
+         bool glyphs = false;
+         std::map<std::string, Anim> defaults;
+diff --git a/shared/kotlin/app/absentmotion/effects/EffectDefinition.kt b/shared/kotlin/app/absentmotion/effects/EffectDefinition.kt
+index 29f0077..5469654 100644
+--- a/shared/kotlin/app/absentmotion/effects/EffectDefinition.kt
++++ b/shared/kotlin/app/absentmotion/effects/EffectDefinition.kt
+@@ -33,6 +33,7 @@ data class EffectParam(
+     val header: Boolean = false,
+     val slider: Pair<Float, Float>? = null,
+     val drag: Float = 0f,
++    val lut: String = "",
+ ) {
+     val type: String get() = when (kind) { "point" -> "vec2"; "wheel" -> "vec3"; "color" -> "color"; "switch" -> "bool"; "text" -> "string"; else -> "float" }
+     val missingDefault: String get() = legacyDefault ?: default
+@@ -63,6 +64,8 @@ data class EffectParam(
+             require(kind in Kinds) { "$id: unknown type $kind" }
+             val palette = json.optBoolean("palette")
+             require(!palette || kind == "text") { "$id: palette needs type text" }
++            val lut = json.optString("lut")
++            require(lut.isEmpty() || lut in setOf("cube", "image") && kind == "text") { "$id: lut $lut" }
+             val d = json.opt("default")
+             val default = format(id, kind, d)
+             val legacyDefault = if (json.has("legacyDefault")) format(id, kind, json.get("legacyDefault")) else null
+@@ -85,7 +88,7 @@ data class EffectParam(
+                 json.optDouble("step", 0.01).toFloat(), percent = json.optBoolean("percent"), pixels = json.optBoolean("pixels"), unit = json.optString("unit"),
+                 layerTime = json.optBoolean("layerTime"), after = json.optString("after").takeIf { it.isNotEmpty() }, legacyDefault = legacyDefault,
+                 showWhen = showWhen, palette = palette, slow = json.optInt("slow", 1).coerceIn(1, 20), section = section, header = header, slider = slider,
+-                drag = json.optDouble("drag", 0.0).toFloat().takeIf { it.isFinite() && it > 0f } ?: 0f)
++                drag = json.optDouble("drag", 0.0).toFloat().takeIf { it.isFinite() && it > 0f } ?: 0f, lut = lut)
+         }
+     }
+ }
+diff --git a/shared/kotlin/app/absentmotion/effects/LutFiles.kt b/shared/kotlin/app/absentmotion/effects/LutFiles.kt
+new file mode 100644
+index 0000000..b060c61
+--- /dev/null
++++ b/shared/kotlin/app/absentmotion/effects/LutFiles.kt
+@@ -0,0 +1,68 @@
++package app.absentmotion.effects
++
++import kotlin.math.floor
++import kotlin.math.roundToInt
++
++object LutFiles {
++    const val SIDE = 512
++
++    fun parseCube(text: String): IntArray? {
++        var size = 0
++        val low = floatArrayOf(0f, 0f, 0f)
++        val high = floatArrayOf(1f, 1f, 1f)
++        var values = FloatArray(0)
++        var filled = 0
++        for (raw in text.removePrefix("\uFEFF").lineSequence()) {
++            val line = raw.trim()
++            if (line.isEmpty() || line.startsWith("#")) continue
++            val words = line.split(Regex("\\s+"))
++            when (words[0]) {
++                "TITLE" -> {}
++                "LUT_1D_SIZE" -> return null
++                "LUT_3D_SIZE" -> {
++                    if (size != 0) return null
++                    size = words.getOrNull(1)?.toIntOrNull()?.takeIf { it in 2..129 } ?: return null
++                    values = FloatArray(size * size * size * 3)
++                }
++                "DOMAIN_MIN", "DOMAIN_MAX" -> {
++                    val into = if (words[0] == "DOMAIN_MIN") low else high
++                    if (words.size != 4) return null
++                    for (i in 0..2) into[i] = words[i + 1].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
++                }
++                "LUT_3D_INPUT_RANGE" -> {
++                    if (words.size != 3) return null
++                    low.fill(words[1].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null)
++                    high.fill(words[2].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null)
++                }
++                else -> {
++                    if (words.size != 3 || filled + 3 > values.size) return null
++                    for (word in words) values[filled++] = word.toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
++                }
++            }
++        }
++        if (size == 0 || filled != values.size || (0..2).any { high[it] <= low[it] }) return null
++        return IntArray(SIDE * SIDE) { pixel ->
++            val x = pixel % SIDE
++            val y = pixel / SIDE
++            val levels = intArrayOf(x % 64, y % 64, y / 64 * 8 + x / 64)
++            val at = FloatArray(3) { ((levels[it] / 63f - low[it]) / (high[it] - low[it])).coerceIn(0f, 1f) * (size - 1) }
++            val base = IntArray(3) { floor(at[it]).toInt().coerceAtMost(size - 2) }
++            val out = FloatArray(3)
++            for (corner in 0 until 8) {
++                var weight = 1f
++                var index = 0
++                var stride = 1
++                for (axis in 0..2) {
++                    val up = corner shr axis and 1
++                    val part = at[axis] - base[axis]
++                    weight *= if (up == 1) part else 1f - part
++                    index += (base[axis] + up) * stride
++                    stride *= size
++                }
++                for (channel in 0..2) out[channel] += values[index * 3 + channel] * weight
++            }
++            val bytes = IntArray(3) { (out[it].coerceIn(0f, 1f) * 255f).roundToInt() }
++            (0xFF shl 24) or (bytes[0] shl 16) or (bytes[1] shl 8) or bytes[2]
++        }
++    }
++}
+diff --git a/shared/kotlin/app/absentmotion/ui/editor/panels/EffectSettings.kt b/shared/kotlin/app/absentmotion/ui/editor/panels/EffectSettings.kt
+index b7e13b3..6ba4cc9 100644
+--- a/shared/kotlin/app/absentmotion/ui/editor/panels/EffectSettings.kt
++++ b/shared/kotlin/app/absentmotion/ui/editor/panels/EffectSettings.kt
+@@ -1,5 +1,9 @@
+ package app.absentmotion.ui.editor.panels
+ 
++import java.util.Base64
++import java.io.ByteArrayOutputStream
++import app.absentmotion.effects.LutFiles
++import android.graphics.Bitmap
+ import app.absentmotion.model.shownName
+ import app.absentmotion.ui.editor.deskSp
+ import app.absentmotion.globalState
+@@ -184,6 +188,7 @@ private fun EffectRow(state: EditorState, layer: Layer, instance: XmlNode, defin
+         "choice" -> if (definition.key == "textblips" && param.id == "voice") BlipVoice(state, param, raw, instance["src"] != null, enabled, effectIndex = effectIndex) { set(param, it, false) }
+             else EffectChoice(param, raw, enabled, definition.key) { set(param, it, false) }
+         "text" -> if (definition.key == "textphysics" && param.id == "colliderLayer") TextPhysicsColliderRow(state, layer, param, raw, enabled) { set(param, it, false) }
++            else if (param.lut.isNotEmpty()) EffectLut(param, raw, enabled, "${layer.id}:$effectIndex") { set(param, it, false) }
+             else if (param.palette) EffectPalette(param, raw, enabled, "${layer.id}:$effectIndex") { set(param, it, false) }
+             else EffectText(param, raw, enabled, state::endGesture) { set(param, it, true) }
+         else -> {
+@@ -704,6 +709,58 @@ private fun EffectText(param: EffectParam, raw: String, enabled: Boolean, end: (
+     }
+ }
+ 
++private const val MaxLutBytes = 64 shl 20
++
++private fun encodeLut(pixels: IntArray): String {
++    val bitmap = Bitmap.createBitmap(pixels, LutFiles.SIDE, LutFiles.SIDE, Bitmap.Config.ARGB_8888)
++    val out = ByteArrayOutputStream()
++    try { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) } finally { bitmap.recycle() }
++    return Base64.getEncoder().encodeToString(out.toByteArray())
++}
++
++private fun readLut(context: Context, uri: Uri, kind: String): String? = runCatching {
++    val (_, bytes) = paletteSource(context, uri, MaxLutBytes) ?: return@runCatching null
++    if (kind == "cube") return@runCatching LutFiles.parseCube(bytes.toString(Charsets.UTF_8))?.let(::encodeLut)
++    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
++    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
++    if (bounds.outWidth != LutFiles.SIDE || bounds.outHeight != LutFiles.SIDE) return@runCatching null
++    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching null
++    val pixels = IntArray(LutFiles.SIDE * LutFiles.SIDE)
++    bitmap.getPixels(pixels, 0, LutFiles.SIDE, 0, 0, LutFiles.SIDE, LutFiles.SIDE)
++    bitmap.recycle()
++    for (i in pixels.indices) pixels[i] = pixels[i] or (0xFF shl 24)
++    encodeLut(pixels)
++}.getOrNull()
++
++@Composable
++private fun EffectLut(param: EffectParam, raw: String, enabled: Boolean, target: String, set: (String) -> Unit) {
++    val context = LocalContext.current
++    val scope = rememberCoroutineScope()
++    var asked by rememberSaveable(param.id) { mutableStateOf<String?>(null) }
++    val current by rememberUpdatedState(target)
++    val unreadable = stringResource(if (param.lut == "cube") R.string.effect_lut_bad_cube else R.string.effect_lut_bad_image)
++    val picker = rememberDocumentPicker { uri ->
++        val from = asked
++        asked = null
++        if (uri != null) scope.launch {
++            val picked = withContext(Dispatchers.IO) { readLut(context, uri, param.lut) }
++            if (from != current) return@launch
++            if (picked == null) Toast.makeText(context, unreadable, Toast.LENGTH_LONG).show()
++            else set(picked)
++        }
++    }
++    Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal = 8.dp).alpha(if (enabled) 1f else 0.35f), verticalAlignment = Alignment.CenterVertically) {
++        Text(param.label, color = Am.OnDark, fontSize = 14.sp, maxLines = 1)
++        Text(stringResource(if (raw.isEmpty()) R.string.effect_lut_none else R.string.effect_lut_loaded), Modifier.weight(1f).padding(horizontal = 8.dp),
++            color = Am.OnDarkDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
++        PaletteButton(stringResource(R.string.effect_palette_import), enabled) { asked = target; picker.launch() }
++        if (raw.isNotEmpty()) {
++            Spacer(Modifier.width(4.dp))
++            PaletteButton(stringResource(R.string.effect_lut_clear), enabled) { set("") }
++        }
++    }
++}
++
+ internal const val MaxPaletteBytes = 16 shl 20
+ internal const val MaxPalettePictureBytes = 64 shl 20
+ private const val MaxPalettePixels = 2_000_000
+diff --git a/shared/res/values/strings.xml b/shared/res/values/strings.xml
+index 8324988..0e6740e 100644
+--- a/shared/res/values/strings.xml
++++ b/shared/res/values/strings.xml
+@@ -2620,6 +2620,11 @@
+         <item quantity="other">%1$s colors</item>
+     </plurals>
+     <string name="effect_palette_unreadable">No colors could be read from this file.</string>
++    <string name="effect_lut_none">None</string>
++    <string name="effect_lut_loaded">Loaded</string>
++    <string name="effect_lut_clear">Clear</string>
++    <string name="effect_lut_bad_cube">This file is not a readable 3D .cube LUT.</string>
++    <string name="effect_lut_bad_image">The LUT image must be 512x512 pixels.</string>
+     <string name="effect_section_range">Range</string>
+     <string name="effect_section_transform">Transform</string>
+     <string name="effect_section_visual">Visual Attributes</string>
+diff --git a/tools/effect_lint.py b/tools/effect_lint.py
+index 426c2a2..bbe6d74 100644
+--- a/tools/effect_lint.py
++++ b/tools/effect_lint.py
+@@ -12,7 +12,7 @@ CATEGORIES = {"color", "drawing", "blur", "distort", "procedural", "3d", "move",
+ KINDS = {"float", "angle", "point", "color", "switch", "choice", "text"}
+ UNIFORM = re.compile(r"^\s*(?:layout\([^)]*\)\s*)?uniform\s+(\w+)\s+(\w+)\s*;", re.M)
+ UNIFORM_TYPES = {"float": {"float"}, "angle": {"float"}, "choice": {"float"}, "switch": {"float"}, "point": {"float2"}, "color": {"float4", "half4"}, "text": set()}
+-RESERVED = {"image", "size", "time", "screen", "layer", "fromLayer", "toLayer", "duration", "cycles", "orient", "paletteSize", "paletteSpread", "swatches",
++RESERVED = {"hasCube", "hasPicture", "cubeLut", "pictureLut", "image", "size", "time", "screen", "layer", "fromLayer", "toLayer", "duration", "cycles", "orient", "paletteSize", "paletteSpread", "swatches",
+             "beat", "beatTime", "beatIndex", "glyphCount", "glyphColumns", "glyphCell", "visible", "pixel", "sourceInset", "cropped"}
+ 
+ 
