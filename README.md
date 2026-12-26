@@ -1,0 +1,1 @@
+# VIBECODED-absent-motion-lut-effect
